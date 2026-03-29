@@ -45,6 +45,17 @@ type OverlayLegend = {
   scale?: LegendScale;
 };
 
+type RunSummary = {
+  completedYear: number;
+  peakPopulation: { value: number; year: number };
+  peakCivilizations: { value: number; year: number };
+  warsStarted: number;
+  collapseEvents: number;
+  destroyedCivilizations: number;
+  longestLivedCivilization: { name: string; years: number } | null;
+  dominantEndingPower: { name: string; settlements: number } | null;
+};
+
 function buildOverlayLegend(overlayMode: OverlayMode, civilizations: Civilization[]): OverlayLegend {
   switch (overlayMode) {
     case 'borders':
@@ -134,6 +145,79 @@ function isMajorEvent(event: TimelineEvent) {
   );
 }
 
+function buildRunSummary(
+  history: SimulationState[],
+  eventArchive: TimelineEvent[],
+  completedYear: number,
+): RunSummary {
+  const completedState =
+    [...history].reverse().find((state) => state.year <= completedYear) ?? history[history.length - 1];
+  const peakPopulationState = history.reduce((best, state) =>
+    state.totalPopulation > best.totalPopulation ? state : best,
+  );
+  const peakCivilizationState = history.reduce((best, state) =>
+    state.civilizations.length > best.civilizations.length ? state : best,
+  );
+  const civilizationSpans = new Map<string, { name: string; firstYear: number; lastYear: number }>();
+
+  for (const state of history) {
+    for (const civilization of state.civilizations) {
+      const existing = civilizationSpans.get(civilization.id);
+
+      if (!existing) {
+        civilizationSpans.set(civilization.id, {
+          name: civilization.name,
+          firstYear: state.year,
+          lastYear: state.year,
+        });
+        continue;
+      }
+
+      existing.lastYear = state.year;
+    }
+  }
+
+  let longestLivedCivilization: RunSummary['longestLivedCivilization'] = null;
+
+  for (const span of civilizationSpans.values()) {
+    const years = span.lastYear - span.firstYear + 1;
+
+    if (!longestLivedCivilization || years > longestLivedCivilization.years) {
+      longestLivedCivilization = {
+        name: span.name,
+        years,
+      };
+    }
+  }
+
+  const dominantEndingPower =
+    [...completedState.civilizations]
+      .map((civilization) => ({
+        name: civilization.name,
+        settlements: completedState.settlements.filter(
+          (settlement) => settlement.civilizationId === civilization.id,
+        ).length,
+      }))
+      .sort((left, right) => right.settlements - left.settlements)[0] ?? null;
+
+  return {
+    completedYear,
+    peakPopulation: {
+      value: peakPopulationState.totalPopulation,
+      year: peakPopulationState.year,
+    },
+    peakCivilizations: {
+      value: peakCivilizationState.civilizations.length,
+      year: peakCivilizationState.year,
+    },
+    warsStarted: eventArchive.filter((event) => event.type === 'war-start').length,
+    collapseEvents: eventArchive.filter((event) => event.type === 'collapse').length,
+    destroyedCivilizations: eventArchive.filter((event) => event.type === 'civilization-falls').length,
+    longestLivedCivilization,
+    dominantEndingPower,
+  };
+}
+
 function createInitialSimulation() {
   const world = generateWorld(DEFAULT_WORLD_CONFIG);
   const simulation = createSimulation(world, DEFAULT_SIMULATION_CONFIG);
@@ -150,15 +234,19 @@ export function App() {
   const [world, setWorld] = useState(initial.world);
   const [simulation, setSimulation] = useState<SimulationState>(initial.simulation);
   const [history, setHistory] = useState<SimulationState[]>([initial.simulation]);
+  const [eventArchive, setEventArchive] = useState<TimelineEvent[]>(initial.simulation.events);
   const [timelineIndex, setTimelineIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isEventsOpen, setIsEventsOpen] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState<(typeof PLAYBACK_SPEEDS)[number]>(1);
   const [calloutEvent, setCalloutEvent] = useState<TimelineEvent | null>(null);
+  const [runSummary, setRunSummary] = useState<RunSummary | null>(null);
+  const [summaryTargetYear, setSummaryTargetYear] = useState(initial.simulation.maxYear);
   const lastYearRef = useRef(initial.simulation.year);
-  const seenMajorEventIdsRef = useRef(new Set(initial.simulation.events.filter(isMajorEvent).map((event) => event.id)));
+  const archivedEventIdsRef = useRef(new Set(initial.simulation.events.map((event) => event.id)));
   const calloutTimeoutRef = useRef<number | null>(null);
+  const summarizedYearRef = useRef<number | null>(null);
 
   function updateConfig<K extends keyof WorldConfig>(key: K, value: WorldConfig[K]) {
     setDraftConfig((current) => ({
@@ -191,10 +279,14 @@ export function App() {
     setSimulationConfig(normalizedSimulation);
     setSimulation(nextState);
     setHistory([nextState]);
+    setEventArchive(nextState.events);
     setTimelineIndex(0);
     setIsPlaying(false);
     setCalloutEvent(null);
-    seenMajorEventIdsRef.current = new Set(nextState.events.filter(isMajorEvent).map((event) => event.id));
+    setRunSummary(null);
+    setSummaryTargetYear(nextState.maxYear);
+    archivedEventIdsRef.current = new Set(nextState.events.map((event) => event.id));
+    summarizedYearRef.current = null;
     lastYearRef.current = nextState.year;
   }
 
@@ -265,14 +357,7 @@ export function App() {
   }
 
   function applyNextSimulation(current: SimulationState) {
-    const currentState =
-      current.year >= current.maxYear ?
-        {
-          ...current,
-          maxYear: current.maxYear + Math.max(120, simulationConfig.maxYears),
-        }
-      : current;
-    const next = stepSimulation(currentState, {
+    const next = stepSimulation(current, {
       ...simulationConfig,
       simulationSpeed: playbackSpeed,
     });
@@ -301,6 +386,7 @@ export function App() {
     }
 
     setIsPlaying(false);
+    setRunSummary(null);
     setTimelineIndex(0);
     setSimulation(first);
   }
@@ -312,8 +398,35 @@ export function App() {
     }
 
     setIsPlaying(false);
+    setRunSummary(null);
     setTimelineIndex(index);
     setSimulation(next);
+  }
+
+  function continueEra() {
+    const extension = Math.max(120, simulationConfig.maxYears);
+
+    setRunSummary(null);
+    setSummaryTargetYear((current) => current + extension);
+    summarizedYearRef.current = null;
+    setHistory((existing) => {
+      if (existing.length === 0) {
+        return existing;
+      }
+
+      const nextHistory = [...existing];
+      const last = nextHistory[nextHistory.length - 1];
+      nextHistory[nextHistory.length - 1] = {
+        ...last,
+        maxYear: last.maxYear + extension,
+      };
+      return nextHistory;
+    });
+    setSimulation((current) => ({
+      ...current,
+      maxYear: current.maxYear + extension,
+    }));
+    setIsPlaying(true);
   }
 
   useEffect(() => {
@@ -324,6 +437,12 @@ export function App() {
     const intervalId = window.setInterval(() => {
       setSimulation((current) => {
         const next = applyNextSimulation(current);
+
+        if (next.year >= next.maxYear) {
+          window.clearInterval(intervalId);
+          setIsPlaying(false);
+        }
+
         return next;
       });
     }, BASE_PLAYBACK_INTERVAL_MS / playbackSpeed);
@@ -349,20 +468,21 @@ export function App() {
     const previousYear = lastYearRef.current;
 
     if (simulation.year <= previousYear) {
-      seenMajorEventIdsRef.current = new Set(
-        simulation.events.filter(isMajorEvent).map((event) => event.id),
-      );
       lastYearRef.current = simulation.year;
       return;
     }
 
-    const nextSeen = new Set(seenMajorEventIdsRef.current);
-    const majorEvents = simulation.events.filter(isMajorEvent);
-    const newMajorEvents = majorEvents.filter((event) => !nextSeen.has(event.id));
+    const unseenEvents = simulation.events.filter((event) => !archivedEventIdsRef.current.has(event.id));
 
-    for (const event of majorEvents) {
-      nextSeen.add(event.id);
+    if (unseenEvents.length > 0) {
+      setEventArchive((current) => [...current, ...unseenEvents]);
     }
+
+    for (const event of unseenEvents) {
+      archivedEventIdsRef.current.add(event.id);
+    }
+
+    const newMajorEvents = unseenEvents.filter(isMajorEvent);
 
     if (newMajorEvents.length > 0) {
       const latestEvent = newMajorEvents[newMajorEvents.length - 1];
@@ -377,9 +497,27 @@ export function App() {
       }, EVENT_CALLOUT_DURATION_MS);
     }
 
-    seenMajorEventIdsRef.current = nextSeen;
     lastYearRef.current = simulation.year;
   }, [simulation.events, simulation.year]);
+
+  useEffect(() => {
+    if (simulation.year < summaryTargetYear) {
+      return;
+    }
+
+    if (summarizedYearRef.current === summaryTargetYear) {
+      return;
+    }
+
+    setIsPlaying(false);
+    const archivedEventIds = new Set(eventArchive.map((event) => event.id));
+    const mergedEventArchive = [
+      ...eventArchive,
+      ...simulation.events.filter((event) => !archivedEventIds.has(event.id)),
+    ];
+    setRunSummary(buildRunSummary(history, mergedEventArchive, summaryTargetYear));
+    summarizedYearRef.current = summaryTargetYear;
+  }, [eventArchive, history, simulation.events, simulation.year, summaryTargetYear]);
 
   useEffect(
     () => () => {
@@ -497,10 +635,82 @@ export function App() {
           {calloutEvent ? (
             <div className={`event-callout event-callout-${calloutEvent.severity}`}>
               <p className="map-label">
-                Year {calloutEvent.year} • {calloutEvent.type.replace('-', ' ')}
+                Year {calloutEvent.year} | {calloutEvent.type.replace('-', ' ')}
               </p>
               <strong>{calloutEvent.description}</strong>
             </div>
+          ) : null}
+
+          {runSummary ? (
+            <section className="summary-card">
+              <p className="map-label">World Summary</p>
+              <h2>Age Complete</h2>
+              <p className="summary-intro">
+                The current age closed at year {runSummary.completedYear}. You can inspect the map,
+                rewind this run, or continue the same world into a longer era.
+              </p>
+
+              <div className="summary-grid">
+                <div className="summary-stat">
+                  <span>Peak population</span>
+                  <strong>{runSummary.peakPopulation.value}</strong>
+                  <small>Year {runSummary.peakPopulation.year}</small>
+                </div>
+                <div className="summary-stat">
+                  <span>Peak civilisations</span>
+                  <strong>{runSummary.peakCivilizations.value}</strong>
+                  <small>Year {runSummary.peakCivilizations.year}</small>
+                </div>
+                <div className="summary-stat">
+                  <span>Wars begun</span>
+                  <strong>{runSummary.warsStarted}</strong>
+                  <small>Across the full era</small>
+                </div>
+                <div className="summary-stat">
+                  <span>Cities lost</span>
+                  <strong>{runSummary.collapseEvents}</strong>
+                  <small>Collapse into ruin</small>
+                </div>
+                <div className="summary-stat">
+                  <span>Realms ended</span>
+                  <strong>{runSummary.destroyedCivilizations}</strong>
+                  <small>Disappeared from the map</small>
+                </div>
+                <div className="summary-stat">
+                  <span>Longest-lived realm</span>
+                  <strong>{runSummary.longestLivedCivilization?.name ?? 'None'}</strong>
+                  <small>
+                    {runSummary.longestLivedCivilization ?
+                      `${runSummary.longestLivedCivilization.years} years`
+                    : 'No stable realm'}
+                  </small>
+                </div>
+                <div className="summary-stat summary-stat-wide">
+                  <span>Dominant ending power</span>
+                  <strong>{runSummary.dominantEndingPower?.name ?? 'Fragmented world'}</strong>
+                  <small>
+                    {runSummary.dominantEndingPower ?
+                      `${runSummary.dominantEndingPower.settlements} active settlements`
+                    : 'No clear survivor'}
+                  </small>
+                </div>
+              </div>
+
+              <div className="summary-actions">
+                <button type="button" className="button button-primary" onClick={continueEra}>
+                  Continue +{Math.max(120, simulationConfig.maxYears)} years
+                </button>
+                <button type="button" className="button" onClick={rewindToStart}>
+                  Rewind
+                </button>
+                <button type="button" className="button" onClick={replaySeed}>
+                  Restart World
+                </button>
+                <button type="button" className="button" onClick={() => setRunSummary(null)}>
+                  Close
+                </button>
+              </div>
+            </section>
           ) : null}
 
           <aside className={isEventsOpen ? 'events-flyout events-flyout-open' : 'events-flyout'}>
