@@ -37,6 +37,7 @@ describe('simulation', () => {
     expect(snapshot.settlementCount).toBe(state.settlements.length);
     expect(snapshot.population).toBe(state.totalPopulation);
     expect(snapshot.tradeVolume).toBeGreaterThanOrEqual(0);
+    expect(snapshot.ruinCount).toBe(0);
   });
 
   it('builds road links that increase trade over time', () => {
@@ -72,5 +73,29 @@ describe('simulation', () => {
     expect(state.civilizations.length).toBeGreaterThan(0);
     expect(snapshot.contestedTiles).toBeGreaterThan(0);
     expect(state.influenceMap.some((cell) => cell.ownerCivilizationId !== null)).toBe(true);
+  });
+
+  it('can produce ruins under sustained collapse pressure', () => {
+    const world = generateWorld(DEFAULT_WORLD_CONFIG);
+    let state = createSimulation(world, {
+      ...DEFAULT_SIMULATION_CONFIG,
+      aggression: 0.92,
+      collapsePressure: 0.95,
+      maxYears: 220,
+    });
+
+    for (let year = 0; year < 140; year += 1) {
+      state = stepSimulation(state, {
+        ...DEFAULT_SIMULATION_CONFIG,
+        aggression: 0.92,
+        collapsePressure: 0.95,
+        maxYears: 220,
+      });
+    }
+
+    const snapshot = snapshotSimulation(state);
+    expect(snapshot.ruinCount).toBeGreaterThan(0);
+    expect(state.ruins.length).toBe(snapshot.ruinCount);
+    expect(state.events.some((event) => event.type === 'collapse')).toBe(true);
   });
 });

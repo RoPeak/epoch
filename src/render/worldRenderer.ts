@@ -5,6 +5,7 @@ import type {
   InfluenceCell,
   OverlayMode,
   RoadEdge,
+  Ruin,
   Settlement,
 } from '../sim/types';
 
@@ -116,6 +117,7 @@ export function drawWorld(
   civilizations: Civilization[],
   influenceMap: InfluenceCell[],
   roads: RoadEdge[],
+  ruins: Ruin[],
   settlements: Settlement[],
 ) {
   const { width, height } = world.config;
@@ -187,6 +189,20 @@ export function drawWorld(
 
     context.strokeStyle = `rgba(235, 202, 140, ${0.18 + road.strength * 0.65})`;
     context.lineWidth = 1.2 + road.tradeVolume / 55;
+    context.stroke();
+  }
+
+  for (const ruin of ruins) {
+    const centerX = (ruin.x + 0.5) * cellWidth;
+    const centerY = (ruin.y + 0.5) * cellHeight;
+
+    context.strokeStyle = 'rgba(205, 209, 214, 0.82)';
+    context.lineWidth = 1.4;
+    context.beginPath();
+    context.moveTo(centerX - 3, centerY - 3);
+    context.lineTo(centerX + 3, centerY + 3);
+    context.moveTo(centerX + 3, centerY - 3);
+    context.lineTo(centerX - 3, centerY + 3);
     context.stroke();
   }
 

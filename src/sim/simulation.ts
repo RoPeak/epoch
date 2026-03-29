@@ -11,6 +11,7 @@ import type {
   BiomeCell,
   Civilization,
   GeneratedWorld,
+  Ruin,
   Settlement,
   SettlementTier,
   SimulationConfig,
@@ -127,6 +128,10 @@ function totalTradeVolume(roads: SimulationState['roads']) {
   return roads.reduce((sum, road) => sum + road.tradeVolume, 0);
 }
 
+function totalRuins(ruins: Ruin[]) {
+  return ruins.length;
+}
+
 function nearestDistance(cell: BiomeCell, settlements: Settlement[]) {
   let nearest = Number.POSITIVE_INFINITY;
 
@@ -140,6 +145,7 @@ function nearestDistance(cell: BiomeCell, settlements: Settlement[]) {
 function pickSatelliteSite(
   world: GeneratedWorld,
   settlements: Settlement[],
+  ruins: Ruin[],
   origin: Settlement,
   seed: number,
 ) {
@@ -161,6 +167,7 @@ function pickSatelliteSite(
       score:
         candidateScore(cell) * 0.7 +
         clamp(nearestDistance(cell, settlements) / 140, 0, 1) * 0.3 +
+        ruins.filter((ruin) => Math.abs(ruin.x - cell.x) + Math.abs(ruin.y - cell.y) <= 4).length * 0.08 +
         random() * 0.08,
     }))
     .sort((left, right) => right.score - left.score);
@@ -170,6 +177,84 @@ function pickSatelliteSite(
 
 function updateCivilizations(civilizations: Civilization[], settlements: Settlement[]) {
   return regroupCivilizations(civilizations, settlements);
+}
+
+function civilizationStress(
+  civilization: Civilization,
+  settlements: Settlement[],
+  conflicts: SimulationState['conflicts'],
+  config: SimulationConfig,
+) {
+  const owned = settlements.filter((settlement) => settlement.civilizationId === civilization.id);
+  const totalPopulation = owned.reduce((sum, settlement) => sum + settlement.population, 0);
+  const totalCapacity = owned.reduce((sum, settlement) => sum + settlement.carryingCapacity, 0);
+  const warLoad = conflicts.filter(
+    (conflict) =>
+      conflict.attackerCivilizationId === civilization.id ||
+      conflict.defenderCivilizationId === civilization.id,
+  ).length;
+  const overextension = Math.max(0, owned.length - 3) * 0.12;
+  const crowding = totalCapacity === 0 ? 0 : Math.max(0, totalPopulation / totalCapacity - 0.82);
+  return config.collapsePressure * (overextension + crowding * 1.4 + warLoad * 0.16);
+}
+
+function collapseCivilizations(
+  settlements: Settlement[],
+  civilizations: Civilization[],
+  conflicts: SimulationState['conflicts'],
+  ruins: Ruin[],
+  year: number,
+  config: SimulationConfig,
+) {
+  const nextSettlements = settlements.map((settlement) => ({ ...settlement }));
+  const nextRuins = [...ruins];
+  const events: TimelineEvent[] = [];
+
+  for (const civilization of civilizations) {
+    const stress = civilizationStress(civilization, nextSettlements, conflicts, config);
+
+    if (stress < 0.58 || year % 9 !== 0) {
+      continue;
+    }
+
+    const vulnerable = nextSettlements
+      .filter((settlement) => settlement.civilizationId === civilization.id)
+      .sort((left, right) => left.population - right.population)[0];
+
+    if (!vulnerable) {
+      continue;
+    }
+
+    nextRuins.push({
+      id: `ruin-${vulnerable.id}-${year}`,
+      name: vulnerable.name,
+      x: vulnerable.x,
+      y: vulnerable.y,
+      formerCivilizationId: civilization.id,
+      abandonedYear: year,
+    });
+
+    const index = nextSettlements.findIndex((settlement) => settlement.id === vulnerable.id);
+    if (index >= 0) {
+      nextSettlements.splice(index, 1);
+    }
+
+    events.push(
+      buildEvent(
+        `collapse-${civilization.id}-${vulnerable.id}-${year}`,
+        year,
+        'collapse',
+        `${vulnerable.name} falls into ruin as ${civilization.name} buckles under strain.`,
+        'high',
+      ),
+    );
+  }
+
+  return {
+    settlements: nextSettlements,
+    ruins: nextRuins,
+    events,
+  };
 }
 
 export function createSimulation(world: GeneratedWorld, config: SimulationConfig): SimulationState {
@@ -206,6 +291,7 @@ export function createSimulation(world: GeneratedWorld, config: SimulationConfig
     civilizations,
     conflicts,
     influenceMap,
+    ruins: [],
     settlements,
     roads,
     events,
@@ -275,6 +361,7 @@ export function stepSimulation(state: SimulationState, config: SimulationConfig)
       const site = pickSatelliteSite(
         state.world,
         [...nextSettlements, ...spawnedSettlements],
+        state.ruins,
         settlement,
         state.world.config.seed + nextYear,
       );
@@ -296,8 +383,12 @@ export function stepSimulation(state: SimulationState, config: SimulationConfig)
           buildEvent(
             `satellite-${settlement.id}-${nextYear}`,
             nextYear,
-            'expansion',
-            `${settlement.name} establishes a satellite settlement on a new frontier.`,
+            state.ruins.some((ruin) => Math.abs(ruin.x - site.x) + Math.abs(ruin.y - site.y) <= 2) ?
+              'recolonization'
+            : 'expansion',
+            state.ruins.some((ruin) => Math.abs(ruin.x - site.x) + Math.abs(ruin.y - site.y) <= 2) ?
+              `${settlement.name} reclaims an older corridor and settles near ancient ruins.`
+            : `${settlement.name} establishes a satellite settlement on a new frontier.`,
             'medium',
           ),
         );
@@ -306,6 +397,7 @@ export function stepSimulation(state: SimulationState, config: SimulationConfig)
   }
 
   let settlements = [...nextSettlements, ...spawnedSettlements];
+  let ruins = [...state.ruins];
   let civilizations = updateCivilizations(state.civilizations, settlements);
   const roads = buildRoads(state.world, settlements, state.roads, config);
 
@@ -342,8 +434,20 @@ export function stepSimulation(state: SimulationState, config: SimulationConfig)
     civilizations.some((civilization) => civilization.id === conflict.attackerCivilizationId) &&
     civilizations.some((civilization) => civilization.id === conflict.defenderCivilizationId),
   );
+  const collapseOutcome = collapseCivilizations(
+    settlements,
+    civilizations,
+    conflicts,
+    ruins,
+    nextYear,
+    config,
+  );
+  settlements = collapseOutcome.settlements;
+  ruins = collapseOutcome.ruins;
+  civilizations = updateCivilizations(civilizations, settlements);
   const influenceMap = computeInfluenceMap(state.world, settlements, conflicts);
   nextEvents.push(...conflictOutcome.events);
+  nextEvents.push(...collapseOutcome.events);
 
   return {
     ...state,
@@ -351,6 +455,7 @@ export function stepSimulation(state: SimulationState, config: SimulationConfig)
     civilizations,
     conflicts,
     influenceMap,
+    ruins,
     settlements,
     roads,
     events: nextEvents.slice(-24),
@@ -368,5 +473,6 @@ export function snapshotSimulation(state: SimulationState): SimulationSnapshot {
     tradeVolume: totalTradeVolume(state.roads),
     contestedTiles: state.influenceMap.filter((cell) => cell.contested).length,
     activeWars: state.conflicts.length,
+    ruinCount: totalRuins(state.ruins),
   };
 }

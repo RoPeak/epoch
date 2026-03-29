@@ -6,6 +6,7 @@ import type {
   InfluenceCell,
   OverlayMode,
   RoadEdge,
+  Ruin,
   Settlement,
 } from '../sim/types';
 
@@ -14,6 +15,7 @@ type WorldCanvasProps = {
   influenceMap: InfluenceCell[];
   overlayMode: OverlayMode;
   roads: RoadEdge[];
+  ruins: Ruin[];
   settlements: Settlement[];
   world: GeneratedWorld;
 };
@@ -23,6 +25,7 @@ export function WorldCanvas({
   influenceMap,
   overlayMode,
   roads,
+  ruins,
   settlements,
   world,
 }: WorldCanvasProps) {
@@ -35,8 +38,8 @@ export function WorldCanvas({
       return;
     }
 
-    drawWorld(canvas, world, overlayMode, civilizations, influenceMap, roads, settlements);
-  }, [civilizations, influenceMap, overlayMode, roads, settlements, world]);
+    drawWorld(canvas, world, overlayMode, civilizations, influenceMap, roads, ruins, settlements);
+  }, [civilizations, influenceMap, overlayMode, roads, ruins, settlements, world]);
 
   return <canvas ref={canvasRef} className="world-canvas" aria-label="generated world map" />;
 }

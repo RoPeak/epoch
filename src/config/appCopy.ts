@@ -1,7 +1,7 @@
 export const appCopy = {
   title: 'Epoch',
   tagline:
-    'Watch seeded civilisations spread across the same deterministic world, clash at their borders, and redraw the map through war.',
+    'Watch civilisations peak, splinter, collapse into ruins, and send new settlements back through the bones of older worlds.',
   description:
-    'Stage 4 adds civilisation identity, territorial influence, contested frontiers, and city capture on top of the road and trade systems.',
+    'Stage 5 adds systemic collapse pressure, ruins, and recolonisation on top of the territorial conflict and trade systems.',
 } as const;

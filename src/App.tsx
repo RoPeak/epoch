@@ -138,7 +138,7 @@ export function App() {
     <main className="shell">
       <section className="hero">
         <div className="hero-copy">
-          <p className="eyebrow">Stage 4 - Borders and Conflict</p>
+          <p className="eyebrow">Stage 5 - Decline and Collapse</p>
           <h1>{appCopy.title}</h1>
           <p className="lede">{appCopy.tagline}</p>
           <p className="body">{appCopy.description}</p>
@@ -148,8 +148,8 @@ export function App() {
           <p className="hero-card-label">Deterministic Replay</p>
           <p className="hero-card-seed">{world.summary.signature}</p>
           <p className="hero-card-text">
-            The same seed and config always generate the same borders, contested frontiers, wars,
-            and captured settlements.
+            The same seed and config always generate the same borders, wars, ruins, collapses, and
+            recolonisation patterns.
           </p>
           <div className="hero-actions">
             <button type="button" className="button button-primary" onClick={generate}>
@@ -188,7 +188,7 @@ export function App() {
           <div className="panel-section">
             <div className="section-heading">
               <h2>World Controls</h2>
-              <p>Stage 4 adds civilisation pressure, contested borders, and frontier war.</p>
+              <p>Stage 5 adds collapse pressure, ruins, and recolonisation on top of borders and war.</p>
             </div>
 
             <label className="control">
@@ -348,6 +348,20 @@ export function App() {
               />
             </label>
 
+            <label className="control">
+              <span>Collapse Pressure: {simulationConfig.collapsePressure.toFixed(2)}</span>
+              <input
+                type="range"
+                min="0.2"
+                max="1"
+                step="0.01"
+                value={simulationConfig.collapsePressure}
+                onChange={(event) =>
+                  updateSimulationConfig('collapsePressure', Number(event.target.value))
+                }
+              />
+            </label>
+
             <div className="action-row">
               <button type="button" className="button button-primary" onClick={generate}>
                 Generate
@@ -361,7 +375,7 @@ export function App() {
           <div className="panel-section">
             <div className="section-heading">
               <h2>Overlay</h2>
-              <p>Switch between terrain layers and the new political border view.</p>
+              <p>Switch between terrain layers and the political border view.</p>
             </div>
 
             <div className="toggle-row" role="tablist" aria-label="map overlays">
@@ -421,6 +435,7 @@ export function App() {
               world={world}
               overlayMode={overlayMode}
               roads={simulation.roads}
+              ruins={simulation.ruins}
               settlements={simulation.settlements}
             />
           </div>
@@ -439,8 +454,14 @@ export function App() {
               <strong>{snapshot.activeWars}</strong>
             </article>
             <article className="metric-card">
+              <span>Ruins</span>
+              <strong>{snapshot.ruinCount}</strong>
+            </article>
+            <article className="metric-card">
               <span>Contested Tiles</span>
-              <strong>{snapshot.contestedTiles}</strong>
+              <strong>
+                {snapshot.contestedTiles}
+              </strong>
             </article>
             <article className="metric-card">
               <span>Road Links / Cities</span>
@@ -453,7 +474,7 @@ export function App() {
           <div className="event-panel">
             <div className="section-heading">
               <h2>Recent Events</h2>
-              <p>Border tension, road growth, expansions, and war-driven captures in the current run.</p>
+              <p>Border tension, collapse, recolonisation, and war-driven captures in the current run.</p>
             </div>
             <div className="event-list">
               {recentEvents.map((event) => (

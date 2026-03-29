@@ -41,6 +41,7 @@ export interface SimulationConfig {
   tradeAffinity: number;
   roadBuildRate: number;
   aggression: number;
+  collapsePressure: number;
   simulationSpeed: number;
 }
 
@@ -141,6 +142,15 @@ export interface InfluenceCell {
   warZone: boolean;
 }
 
+export interface Ruin {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  formerCivilizationId: string;
+  abandonedYear: number;
+}
+
 export interface SimulationState {
   year: number;
   maxYear: number;
@@ -148,6 +158,7 @@ export interface SimulationState {
   civilizations: Civilization[];
   conflicts: Conflict[];
   influenceMap: InfluenceCell[];
+  ruins: Ruin[];
   settlements: Settlement[];
   roads: RoadEdge[];
   events: TimelineEvent[];
@@ -163,4 +174,5 @@ export interface SimulationSnapshot {
   tradeVolume: number;
   contestedTiles: number;
   activeWars: number;
+  ruinCount: number;
 }

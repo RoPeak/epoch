@@ -21,6 +21,7 @@ export const DEFAULT_SIMULATION_CONFIG: SimulationConfig = {
   tradeAffinity: 0.82,
   roadBuildRate: 0.18,
   aggression: 0.56,
+  collapsePressure: 0.58,
   simulationSpeed: 1,
 };
 
