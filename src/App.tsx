@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { WorldCanvas } from './components/WorldCanvas';
 import { appCopy } from './config/appCopy';
 import {
@@ -9,7 +9,15 @@ import {
 } from './sim/config';
 import { createSimulation, snapshotSimulation, stepSimulation } from './sim/simulation';
 import { generateWorld } from './sim/world';
-import type { OverlayMode, ScenarioPreset, SimulationConfig, SimulationState, WorldConfig } from './sim/types';
+import type {
+  Civilization,
+  OverlayMode,
+  ScenarioPreset,
+  SimulationConfig,
+  SimulationState,
+  TimelineEvent,
+  WorldConfig,
+} from './sim/types';
 
 const OVERLAY_OPTIONS: Array<{ label: string; value: OverlayMode }> = [
   { label: 'Borders', value: 'borders' },
@@ -21,6 +29,110 @@ const OVERLAY_OPTIONS: Array<{ label: string; value: OverlayMode }> = [
 ];
 
 const PLAYBACK_SPEEDS = [1, 2, 4] as const;
+const BASE_PLAYBACK_INTERVAL_MS = 700;
+const EVENT_CALLOUT_DURATION_MS = 5000;
+
+type LegendScale = {
+  gradient: string;
+  lowLabel: string;
+  highLabel: string;
+};
+
+type OverlayLegend = {
+  title: string;
+  hint: string;
+  items?: Array<{ label: string; color: string }>;
+  scale?: LegendScale;
+};
+
+function buildOverlayLegend(overlayMode: OverlayMode, civilizations: Civilization[]): OverlayLegend {
+  switch (overlayMode) {
+    case 'borders':
+      return {
+        title: 'Political Map',
+        hint: 'Territory, contested frontiers, and war zones.',
+        items: [
+          { label: 'Water', color: 'rgb(25 76 122)' },
+          { label: 'Contested', color: 'rgb(223 177 82)' },
+          { label: 'Warfront', color: 'rgb(204 71 71)' },
+          ...civilizations.slice(0, 3).map((civilization) => ({
+            label: civilization.name,
+            color: civilization.color,
+          })),
+        ],
+      };
+    case 'biome':
+      return {
+        title: 'Biome Map',
+        hint: 'Terrain classes with rivers glowing over the top.',
+        items: [
+          { label: 'Ocean', color: 'rgb(25 76 122)' },
+          { label: 'Shoals', color: 'rgb(60 126 176)' },
+          { label: 'Wetland', color: 'rgb(72 125 94)' },
+          { label: 'Plains', color: 'rgb(168 176 105)' },
+          { label: 'Forest', color: 'rgb(57 103 72)' },
+          { label: 'Steppe', color: 'rgb(143 126 85)' },
+          { label: 'Desert', color: 'rgb(194 168 112)' },
+          { label: 'Tundra', color: 'rgb(151 164 170)' },
+          { label: 'Alpine', color: 'rgb(115 122 138)' },
+        ],
+      };
+    case 'elevation':
+      return {
+        title: 'Elevation',
+        hint: 'Blue lowlands to pale peaks.',
+        scale: {
+          gradient: 'linear-gradient(90deg, rgb(37 74 122) 0%, rgb(229 227 214) 100%)',
+          lowLabel: 'Low',
+          highLabel: 'High',
+        },
+      };
+    case 'temperature':
+      return {
+        title: 'Temperature',
+        hint: 'Cool regions to hotter belts.',
+        scale: {
+          gradient: 'linear-gradient(90deg, rgb(72 118 176) 0%, rgb(214 129 78) 100%)',
+          lowLabel: 'Cold',
+          highLabel: 'Hot',
+        },
+      };
+    case 'fertility':
+      return {
+        title: 'Fertility',
+        hint: 'Poor land to rich growing ground.',
+        scale: {
+          gradient: 'linear-gradient(90deg, rgb(97 72 54) 0%, rgb(145 191 105) 100%)',
+          lowLabel: 'Thin',
+          highLabel: 'Rich',
+        },
+      };
+    case 'resources':
+      return {
+        title: 'Resources',
+        hint: 'Sparse deposits to dense reserves.',
+        scale: {
+          gradient: 'linear-gradient(90deg, rgb(74 85 102) 0%, rgb(216 178 94) 100%)',
+          lowLabel: 'Sparse',
+          highLabel: 'Dense',
+        },
+      };
+    default:
+      return {
+        title: 'Map',
+        hint: '',
+      };
+  }
+}
+
+function isMajorEvent(event: TimelineEvent) {
+  return (
+    event.severity === 'high' ||
+    event.type === 'war-start' ||
+    event.type === 'civilization-falls' ||
+    event.type === 'collapse'
+  );
+}
 
 function createInitialSimulation() {
   const world = generateWorld(DEFAULT_WORLD_CONFIG);
@@ -43,6 +155,10 @@ export function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isEventsOpen, setIsEventsOpen] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState<(typeof PLAYBACK_SPEEDS)[number]>(1);
+  const [calloutEvent, setCalloutEvent] = useState<TimelineEvent | null>(null);
+  const lastYearRef = useRef(initial.simulation.year);
+  const seenMajorEventIdsRef = useRef(new Set(initial.simulation.events.filter(isMajorEvent).map((event) => event.id)));
+  const calloutTimeoutRef = useRef<number | null>(null);
 
   function updateConfig<K extends keyof WorldConfig>(key: K, value: WorldConfig[K]) {
     setDraftConfig((current) => ({
@@ -77,6 +193,9 @@ export function App() {
     setHistory([nextState]);
     setTimelineIndex(0);
     setIsPlaying(false);
+    setCalloutEvent(null);
+    seenMajorEventIdsRef.current = new Set(nextState.events.filter(isMajorEvent).map((event) => event.id));
+    lastYearRef.current = nextState.year;
   }
 
   function applyPreset(preset: ScenarioPreset) {
@@ -146,7 +265,14 @@ export function App() {
   }
 
   function applyNextSimulation(current: SimulationState) {
-    const next = stepSimulation(current, {
+    const currentState =
+      current.year >= current.maxYear ?
+        {
+          ...current,
+          maxYear: current.maxYear + Math.max(120, simulationConfig.maxYears),
+        }
+      : current;
+    const next = stepSimulation(currentState, {
       ...simulationConfig,
       simulationSpeed: playbackSpeed,
     });
@@ -198,15 +324,9 @@ export function App() {
     const intervalId = window.setInterval(() => {
       setSimulation((current) => {
         const next = applyNextSimulation(current);
-
-        if (next.year >= next.maxYear) {
-          window.clearInterval(intervalId);
-          setIsPlaying(false);
-        }
-
         return next;
       });
-    }, 220 / playbackSpeed);
+    }, BASE_PLAYBACK_INTERVAL_MS / playbackSpeed);
 
     return () => window.clearInterval(intervalId);
   }, [isPlaying, playbackSpeed, simulationConfig]);
@@ -217,6 +337,7 @@ export function App() {
   const recentEvents = [...simulation.events].slice(-5).reverse();
   const overlayLabel =
     OVERLAY_OPTIONS.find((option) => option.value === overlayMode)?.label ?? overlayMode;
+  const overlayLegend = buildOverlayLegend(overlayMode, simulation.civilizations);
   const metrics = [
     { label: 'Population', value: String(snapshot.population) },
     { label: 'Civilisations', value: String(snapshot.civilizationCount) },
@@ -224,11 +345,55 @@ export function App() {
     { label: 'Ruins', value: String(snapshot.ruinCount) },
   ];
 
+  useEffect(() => {
+    const previousYear = lastYearRef.current;
+
+    if (simulation.year <= previousYear) {
+      seenMajorEventIdsRef.current = new Set(
+        simulation.events.filter(isMajorEvent).map((event) => event.id),
+      );
+      lastYearRef.current = simulation.year;
+      return;
+    }
+
+    const nextSeen = new Set(seenMajorEventIdsRef.current);
+    const majorEvents = simulation.events.filter(isMajorEvent);
+    const newMajorEvents = majorEvents.filter((event) => !nextSeen.has(event.id));
+
+    for (const event of majorEvents) {
+      nextSeen.add(event.id);
+    }
+
+    if (newMajorEvents.length > 0) {
+      const latestEvent = newMajorEvents[newMajorEvents.length - 1];
+      setCalloutEvent(latestEvent);
+
+      if (calloutTimeoutRef.current !== null) {
+        window.clearTimeout(calloutTimeoutRef.current);
+      }
+
+      calloutTimeoutRef.current = window.setTimeout(() => {
+        setCalloutEvent((current) => (current?.id === latestEvent.id ? null : current));
+      }, EVENT_CALLOUT_DURATION_MS);
+    }
+
+    seenMajorEventIdsRef.current = nextSeen;
+    lastYearRef.current = simulation.year;
+  }, [simulation.events, simulation.year]);
+
+  useEffect(
+    () => () => {
+      if (calloutTimeoutRef.current !== null) {
+        window.clearTimeout(calloutTimeoutRef.current);
+      }
+    },
+    [],
+  );
+
   return (
     <main className="shell observer-shell">
       <header className="observer-topbar">
         <div className="brand-block">
-          <p className="eyebrow">Epoch</p>
           <h1>{appCopy.title}</h1>
         </div>
 
@@ -296,6 +461,47 @@ export function App() {
               settlements={simulation.settlements}
             />
           </div>
+
+          <div className="map-legend">
+            <div className="legend-header">
+              <p className="map-label">Key</p>
+              <strong>{overlayLegend.title}</strong>
+              <span>{overlayLegend.hint}</span>
+            </div>
+
+            {overlayLegend.scale ? (
+              <div className="legend-scale">
+                <div
+                  className="legend-scale-bar"
+                  style={{ backgroundImage: overlayLegend.scale.gradient }}
+                />
+                <div className="legend-scale-labels">
+                  <span>{overlayLegend.scale.lowLabel}</span>
+                  <span>{overlayLegend.scale.highLabel}</span>
+                </div>
+              </div>
+            ) : null}
+
+            {overlayLegend.items ? (
+              <div className="legend-items">
+                {overlayLegend.items.map((item) => (
+                  <div key={item.label} className="legend-item">
+                    <span className="legend-swatch" style={{ backgroundColor: item.color }} />
+                    <span>{item.label}</span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+
+          {calloutEvent ? (
+            <div className={`event-callout event-callout-${calloutEvent.severity}`}>
+              <p className="map-label">
+                Year {calloutEvent.year} • {calloutEvent.type.replace('-', ' ')}
+              </p>
+              <strong>{calloutEvent.description}</strong>
+            </div>
+          ) : null}
 
           <aside className={isEventsOpen ? 'events-flyout events-flyout-open' : 'events-flyout'}>
             <div className="flyout-header">
@@ -429,9 +635,9 @@ export function App() {
                   <span>Horizon {simulationConfig.maxYears}</span>
                   <input
                     type="range"
-                    min="80"
-                    max="260"
-                    step="10"
+                    min="180"
+                    max="1200"
+                    step="20"
                     value={simulationConfig.maxYears}
                     onChange={(event) => updateSimulationConfig('maxYears', Number(event.target.value))}
                   />

@@ -14,7 +14,7 @@ export const DEFAULT_WORLD_CONFIG: WorldConfig = {
 export const DEFAULT_SIMULATION_CONFIG: SimulationConfig = {
   world: DEFAULT_WORLD_CONFIG,
   initialSettlementCount: 5,
-  maxYears: 180,
+  maxYears: 480,
   growthRate: 0.055,
   satelliteThreshold: 210,
   minimumSettlementSpacing: 9,

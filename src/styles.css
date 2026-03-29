@@ -66,7 +66,6 @@ summary {
   padding: 0.65rem 0.9rem;
 }
 
-.eyebrow,
 .map-label {
   margin: 0;
   text-transform: uppercase;
@@ -200,7 +199,9 @@ summary {
 }
 
 .map-overlay,
-.overlay-switcher {
+.overlay-switcher,
+.map-legend,
+.event-callout {
   position: absolute;
   z-index: 2;
 }
@@ -246,6 +247,104 @@ summary {
   background: rgba(7, 12, 19, 0.58);
   border: 1px solid rgba(238, 220, 183, 0.12);
   backdrop-filter: blur(10px);
+}
+
+.map-legend,
+.event-callout {
+  border-radius: 16px;
+  background: rgba(7, 12, 19, 0.62);
+  border: 1px solid rgba(238, 220, 183, 0.12);
+  backdrop-filter: blur(12px);
+}
+
+.map-legend {
+  left: 0.9rem;
+  bottom: 0.9rem;
+  width: min(320px, calc(100% - 1.8rem));
+  padding: 0.75rem 0.82rem;
+}
+
+.legend-header strong {
+  display: block;
+  margin-top: 0.15rem;
+  color: #fbf3df;
+}
+
+.legend-header span {
+  display: block;
+  margin-top: 0.2rem;
+  color: #cad1d9;
+  font-size: 0.84rem;
+  line-height: 1.35;
+}
+
+.legend-scale {
+  margin-top: 0.7rem;
+}
+
+.legend-scale-bar {
+  height: 0.7rem;
+  border-radius: 999px;
+  border: 1px solid rgba(238, 220, 183, 0.16);
+}
+
+.legend-scale-labels {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 0.34rem;
+  color: #cad1d9;
+  font-size: 0.8rem;
+}
+
+.legend-items {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem 0.8rem;
+  margin-top: 0.75rem;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: #e4e0d5;
+  font-size: 0.84rem;
+}
+
+.legend-swatch {
+  width: 0.82rem;
+  height: 0.82rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  flex: 0 0 auto;
+}
+
+.event-callout {
+  right: 0.9rem;
+  bottom: 0.9rem;
+  width: min(360px, calc(100% - 1.8rem));
+  padding: 0.78rem 0.84rem;
+  box-shadow: 0 16px 28px rgba(0, 0, 0, 0.22);
+}
+
+.event-callout strong {
+  display: block;
+  margin-top: 0.25rem;
+  color: #f9f3e4;
+  line-height: 1.35;
+  font-size: 0.95rem;
+}
+
+.event-callout-high {
+  border-color: rgba(212, 170, 106, 0.28);
+}
+
+.event-callout-medium {
+  border-color: rgba(123, 166, 211, 0.28);
+}
+
+.event-callout-low {
+  border-color: rgba(145, 170, 173, 0.24);
 }
 
 .transport-bar {
@@ -501,6 +600,13 @@ input[type='range'] {
 
   .map-overlay-left {
     top: 3.8rem;
+  }
+
+  .map-legend,
+  .event-callout {
+    position: static;
+    width: auto;
+    margin: 0 0.75rem 0.75rem;
   }
 
   .dual-grid,

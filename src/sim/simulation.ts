@@ -71,6 +71,10 @@ function buildEvent(
   return { id, year, type, description, severity };
 }
 
+function civilizationName(civilizations: Civilization[], id: string) {
+  return civilizations.find((civilization) => civilization.id === id)?.name ?? 'Unknown Realm';
+}
+
 function candidateScore(cell: BiomeCell) {
   if (cell.isWater) {
     return -1;
@@ -427,6 +431,25 @@ export function stepSimulation(state: SimulationState, config: SimulationConfig)
     state.conflicts,
     nextYear,
   );
+  const startedConflicts = conflicts.filter(
+    (conflict) => !state.conflicts.some((existingConflict) => existingConflict.id === conflict.id),
+  );
+
+  for (const conflict of startedConflicts) {
+    nextEvents.push(
+      buildEvent(
+        `war-start-${conflict.id}-${nextYear}`,
+        nextYear,
+        'war-start',
+        `${civilizationName(civilizations, conflict.attackerCivilizationId)} and ${civilizationName(
+          civilizations,
+          conflict.defenderCivilizationId,
+        )} enter open war along the frontier.`,
+        'high',
+      ),
+    );
+  }
+
   const conflictOutcome = resolveConflicts(settlements, civilizations, conflicts, nextYear);
   settlements = conflictOutcome.settlements;
   civilizations = updateCivilizations(civilizations, settlements);
@@ -444,7 +467,25 @@ export function stepSimulation(state: SimulationState, config: SimulationConfig)
   );
   settlements = collapseOutcome.settlements;
   ruins = collapseOutcome.ruins;
-  civilizations = updateCivilizations(civilizations, settlements);
+  const survivingCivilizations = updateCivilizations(civilizations, settlements);
+  const destroyedCivilizations = civilizations.filter(
+    (civilization) =>
+      !survivingCivilizations.some((survivingCivilization) => survivingCivilization.id === civilization.id),
+  );
+
+  for (const civilization of destroyedCivilizations) {
+    nextEvents.push(
+      buildEvent(
+        `civilization-falls-${civilization.id}-${nextYear}`,
+        nextYear,
+        'civilization-falls',
+        `${civilization.name} disappears from the map after losing its final settlement.`,
+        'high',
+      ),
+    );
+  }
+
+  civilizations = survivingCivilizations;
   const influenceMap = computeInfluenceMap(state.world, settlements, conflicts);
   nextEvents.push(...conflictOutcome.events);
   nextEvents.push(...collapseOutcome.events);
@@ -458,7 +499,7 @@ export function stepSimulation(state: SimulationState, config: SimulationConfig)
     ruins,
     settlements,
     roads,
-    events: nextEvents.slice(-24),
+    events: nextEvents.slice(-40),
     totalPopulation: totalPopulation(settlements),
   };
 }
